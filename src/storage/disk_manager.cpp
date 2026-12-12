@@ -2,6 +2,7 @@
 #include "storage/page.h"
 
 #include <array>
+#include <limits>
 #include <stdexcept>
 
 bool DiskManager::IsValidPageId(int page_id) const {
@@ -9,10 +10,16 @@ bool DiskManager::IsValidPageId(int page_id) const {
     return false;
   }
 
-  auto file_size = fs::file_size(file_path_);
-  auto page_count = file_size / PAGE_SIZE;
+  return static_cast<std::size_t>(page_id) < page_count_;
+}
 
-  return static_cast<std::size_t>(page_id) < page_count;
+// Caller must hold disk_mutex_
+bool DiskManager::IsValidPageIdUnlocked(int page_id) const {
+  if (page_id < 0) {
+    return false;
+  }
+
+  return static_cast<std::size_t>(page_id) < page_count_;
 }
 
 DiskManager::DiskManager(const fs::path& file_path): file_path_(file_path) {
@@ -41,25 +48,25 @@ DiskManager::DiskManager(const fs::path& file_path): file_path_(file_path) {
   if (file_size % PAGE_SIZE != 0) {
     throw std::runtime_error("Database file is not page aligned");
   }
+
+  page_count_ = file_size / PAGE_SIZE;
 }
 
 int DiskManager::AllocatePage() {
   std::lock_guard<std::mutex> guard(disk_mutex_);
 
-  auto file_size = fs::file_size(file_path_);
-
-  if (file_size % PAGE_SIZE != 0) {
-    throw std::runtime_error("Database file is not page aligned");
+  if (page_count_ > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+    throw std::overflow_error("Page ID limit reached");
   }
 
-  int page_id = static_cast<int>(file_size / PAGE_SIZE);
+  int page_id = static_cast<int>(page_count_);
 
   std::array<std::byte, PAGE_SIZE> zero_page{};
 
   file_.clear();
   file_.seekp(0, std::ios::end);
 
-  file_.write(reinterpret_cast<const char*>(zero_page.data()), PAGE_SIZE);
+  file_.write(reinterpret_cast<const char *>(zero_page.data()), PAGE_SIZE);
 
   if (!file_) {
     throw std::runtime_error("Failed to allocate page");
@@ -71,13 +78,15 @@ int DiskManager::AllocatePage() {
     throw std::runtime_error("Failed to flush page");
   }
 
+  ++page_count_;
+
   return page_id;
 }
 
 std::size_t DiskManager::ReadPage(int page_id, Page &page) {
   std::lock_guard<std::mutex> guard(disk_mutex_);
 
-  if (!IsValidPageId(page_id)) {
+  if (!IsValidPageIdUnlocked(page_id)) {
     throw std::out_of_range("Invalid page id");
   }
 
@@ -98,7 +107,7 @@ std::size_t DiskManager::ReadPage(int page_id, Page &page) {
 std::size_t DiskManager::WritePage(int page_id, const Page &page) {
   std::lock_guard<std::mutex> guard(disk_mutex_);
 
-  if (!IsValidPageId(page_id)) {
+  if (!IsValidPageIdUnlocked(page_id)) {
     throw std::out_of_range("Invalid page id");
   }
 

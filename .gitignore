@@ -3,6 +3,7 @@ build/
 bin/
 out/
 .cache/
+build-perf/
 
 # Compiled Object files
 *.slo
@@ -54,3 +55,8 @@ Thumbs.db
 
 # Database Files
 test.db
+
+# Performance profiling artifacts
+perf.data
+perf.data.old
+*.data

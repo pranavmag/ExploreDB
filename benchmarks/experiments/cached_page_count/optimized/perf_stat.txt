@@ -1,0 +1,10 @@
+# started on Fri Dec 11 23:57:08 2026
+
+
+ Performance counter stats for './build-perf/buffer_pool_benchmark --buffer-size 2 --num-pages 64 --num-accesses 100000 --workload hot-cold --run 0 --hot-fraction 0.2 --hot-probability 0.8 --seed 42 --output benchmarks/experiments/cached_page_count/optimized/results.csv' (10 runs):
+
+        99,444,336      cycles:u                                                                ( +-  0.26% )
+       151,080,910      instructions:u                                                          ( +-  0.00% )
+
+       0.054663192 +- 0.000876989 seconds time elapsed  ( +-  1.60% )
+

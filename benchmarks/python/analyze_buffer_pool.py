@@ -1,111 +1,164 @@
 import pandas as pd
 import matplotlib.pyplot as plt
+from pathlib import Path
 
-WORKLOAD = "hot-cold"
 
-RESULTS_FILE = (f"benchmarks/results/{WORKLOAD}_buffer_pool_results.csv")
+RESULT_FILES = {
+    "sequential": Path(
+        "benchmarks/results/sequential_buffer_pool_results.csv"
+    ),
+    "hot-cold": Path(
+        "benchmarks/results/hot-cold_buffer_pool_results.csv"
+    ),
+}
 
-df = pd.read_csv(RESULTS_FILE)
 
-summary = (
-    df.groupby([
-        "num_pages",
-        "buffer_size"
-    ])
-    .agg(
-        hit_rate=("hit_rate", "mean"),
-        evictions=("evictions", "mean"),
-        median_elapsed_us=("elapsed_us", "median"),
+def build_summary(df: pd.DataFrame) -> pd.DataFrame:
+    return (
+        df.groupby([
+            "num_pages",
+            "buffer_size",
+        ])
+        .agg(
+            hit_rate=("hit_rate", "mean"),
+            evictions=("evictions", "mean"),
+            median_elapsed_us=("elapsed_us", "median"),
+        )
+        .reset_index()
     )
-    .reset_index()
-)
 
-workload_title = {
-    "sequential": "Sequential",
-    "hot-cold": "Hot/Cold",
-    "random": "Uniform Random",
-}[WORKLOAD]
 
-print(summary)
+def plot_hit_rate_heatmap(
+    summary: pd.DataFrame,
+    title: str,
+) -> None:
+    hit_rate_matrix = summary.pivot(
+        index="buffer_size",
+        columns="num_pages",
+        values="hit_rate",
+    )
 
-hit_rate_matrix = summary.pivot(
-    index="buffer_size",
-    columns="num_pages",
-    values="hit_rate",
-)
+    image = plt.imshow(
+        hit_rate_matrix.to_numpy(dtype=float),
+        aspect="auto",
+        origin="lower",
+        vmin=0.0,
+        vmax=1.0,
+        cmap="viridis",
+        interpolation="nearest",
+    )
 
-print(hit_rate_matrix)
+    plt.colorbar(
+        image,
+        label="Hit Rate",
+    )
 
-image = plt.imshow(
-    hit_rate_matrix.to_numpy(dtype=float),
-    aspect="auto",
-    origin="lower",
-    vmin=0.0,
-    vmax=1.0,
-    cmap="viridis",
-    interpolation="nearest",
-)
+    plt.xticks(
+        range(len(hit_rate_matrix.columns)),
+        hit_rate_matrix.columns.tolist(),
+    )
 
-plt.colorbar(
-    image,
-    label="Hit Rate",
-)
+    plt.yticks(
+        range(len(hit_rate_matrix.index)),
+        hit_rate_matrix.index.tolist(),
+    )
 
-plt.xticks(
-    range(len(hit_rate_matrix.columns)),
-    hit_rate_matrix.columns.tolist(),
-)
+    plt.gca().set_xticks(
+        [
+            x - 0.5
+            for x in range(
+                1,
+                len(hit_rate_matrix.columns)
+            )
+        ],
+        minor=True,
+    )
 
-plt.yticks(
-    range(len(hit_rate_matrix.index)),
-    hit_rate_matrix.index.tolist(),
-)
+    plt.gca().set_yticks(
+        [
+            y - 0.5
+            for y in range(
+                1,
+                len(hit_rate_matrix.index)
+            )
+        ],
+        minor=True,
+    )
 
-# Draw boundaries between measured configurations.
-plt.gca().set_xticks(
-    [x - 0.5 for x in range(1, len(hit_rate_matrix.columns))],
-    minor=True,
-)
+    plt.grid(
+        which="minor",
+        linewidth=1,
+    )
 
-plt.gca().set_yticks(
-    [y - 0.5 for y in range(1, len(hit_rate_matrix.index))],
-    minor=True,
-)
+    plt.tick_params(
+        which="minor",
+        bottom=False,
+        left=False,
+    )
 
-plt.grid(
-    which="minor",
-    linewidth=1,
-)
+    for row in range(
+        len(hit_rate_matrix.index)
+    ):
+        for col in range(
+            len(hit_rate_matrix.columns)
+        ):
+            value = hit_rate_matrix.iloc[
+                row,
+                col
+            ]
 
-plt.tick_params(
-    which="minor",
-    bottom=False,
-    left=False,
-)
+            plt.text(
+                col,
+                row,
+                f"{value:.2f}",
+                ha="center",
+                va="center",
+            )
 
-for row in range(len(hit_rate_matrix.index)):
-    for col in range(len(hit_rate_matrix.columns)):
-        value = hit_rate_matrix.iloc[row, col]
+    plt.xlabel(
+        "Working Set Size (pages)"
+    )
 
-        plt.text(
-            col,
-            row,
-            f"{value:.2f}",
-            ha="center",
-            va="center",
+    plt.ylabel(
+        "Buffer Size (frames)"
+    )
+
+    plt.title(title)
+
+    plt.show()
+
+
+def main() -> None:
+    for workload, path in RESULT_FILES.items():
+        df = pd.read_csv(path)
+
+        summary = build_summary(df)
+
+        print()
+        print(f"=== {workload} ===")
+        print(summary)
+
+        if workload == "sequential":
+            title = (
+                "CLOCK — Sequential Workload Hit Rate"
+            )
+
+        elif workload == "hot-cold":
+            title = (
+                "CLOCK — Hot/Cold Workload Hit Rate\n"
+                "20% Hot Pages / 80% Hot Access Probability"
+            )
+
+        else:
+            title = (
+                f"CLOCK — {workload} Hit Rate"
+            )
+
+        plot_hit_rate_heatmap(
+            summary,
+            title,
         )
 
-plt.xlabel("Working Set Size (pages)")
-plt.ylabel("Buffer Size (frames)")
 
-if WORKLOAD == "hot-cold":
-    plt.title(
-        "CLOCK — Hot/Cold Workload Hit Rate\n"
-        "20% Hot Pages / 80% Hot Access Probability"
-    )
-else:
-    plt.title(
-        f"CLOCK — {workload_title} Workload Hit Rate"
-    )
-
-plt.show()
+if __name__ == "__main__":
+    main()

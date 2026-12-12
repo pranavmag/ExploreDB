@@ -1,0 +1,5 @@
+policy,workload,buffer_size,num_pages,num_accesses,run,hits,misses,evictions,disk_reads,disk_writes,dirty_evictions,hit_rate,elapsed_us
+clock,hot-cold,32,64,100000,0,87683,12317,12285,12317,0,0,0.87683,60721
+clock,hot-cold,64,64,100000,0,99936,64,0,64,0,0,0.99936,25848
+clock,hot-cold,2,64,100000,0,10835,89165,89163,89165,0,0,0.10835,188133
+clock,hot-cold,2,64,100000,0,10835,89165,89163,89165,0,0,0.10835,185934

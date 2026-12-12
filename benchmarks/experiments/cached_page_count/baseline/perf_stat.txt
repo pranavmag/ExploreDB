@@ -1,0 +1,10 @@
+# started on Fri Dec 11 23:56:27 2026
+
+
+ Performance counter stats for '../exploredb-baseline/build-perf/buffer_pool_benchmark --buffer-size 2 --num-pages 64 --num-accesses 100000 --workload hot-cold --run 0 --hot-fraction 0.2 --hot-probability 0.8 --seed 42 --output benchmarks/experiments/cached_page_count/baseline/results.csv' (10 runs):
+
+       134,086,776      cycles:u                                                                ( +-  0.31% )
+       163,299,021      instructions:u                                                          ( +-  0.00% )
+
+       0.114505320 +- 0.000484088 seconds time elapsed  ( +-  0.42% )
+

@@ -53,6 +53,8 @@ The WritePage() method accepts `WritePage(int page_id, const Page& page)` so the
 
 ReadPage() does not assign the Page ID, it copies bytes but doesn't do `page.Reset(page_id)`. The buffer pool manager currently does assignment before reading. BufferPoolManager owns logical Page/frame identity while DiskManager only transfers PAGE_SIZE bytes to or from the supplied Page buffer.
 
+All runtime accesses to page_count_ must occur while holding disk_mutex_. Public operations acquire the mutex themselves, while private unlocked helpers assume their caller already holds it.
+
 ### Concurrency
 
 Disk I/O operations are serialized using `disk_mutex_`.

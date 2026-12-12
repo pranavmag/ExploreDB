@@ -14,11 +14,14 @@ private:
     fs::path file_path_;
     std::fstream file_;
     std::mutex disk_mutex_;
+    std::size_t page_count_{0};
  
 public:
     explicit DiskManager(const fs::path& file_path);
 
     [[nodiscard]] bool IsValidPageId(int page_id) const;
+    
+    [[nodiscard]] bool IsValidPageIdUnlocked(int page_id) const;
 
     [[nodiscard]] int AllocatePage();
     
