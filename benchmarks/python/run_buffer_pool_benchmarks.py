@@ -3,9 +3,11 @@ from pathlib import Path
 
 BENCHMARK_EXE = Path("./build/buffer_pool_benchmark")
 
-WORKLOAD = "hot-cold"
+WORKLOAD = "random"
 
-RESULTS_FILE = Path(f"benchmarks/results/{WORKLOAD}_buffer_pool_results.csv")
+RESULTS_FILE = Path(
+    f"benchmarks/results/{WORKLOAD}_buffer_pool_results.csv"
+)
 
 BUFFER_SIZES = [2, 4, 8, 16, 32]
 NUM_PAGES_VALUES = [4, 8, 16, 32, 64]
@@ -13,10 +15,13 @@ NUM_PAGES_VALUES = [4, 8, 16, 32, 64]
 NUM_ACCESSES = 10_000
 REPETITIONS = 10
 
+# Randomness settings
+BASE_SEED = 42
+VARY_SEED = True
+
 # Hot/cold specific settings
 HOT_FRACTION = 0.20
 HOT_PROBABILITY = 0.80
-SEED = 42
 
 
 def run_benchmark(
@@ -25,6 +30,7 @@ def run_benchmark(
     num_accesses: int,
     workload: str,
     run: int,
+    seed: int,
 ) -> None:
     command = [
         str(BENCHMARK_EXE),
@@ -40,6 +46,8 @@ def run_benchmark(
         str(run),
         "--output",
         str(RESULTS_FILE),
+        "--seed",
+        str(seed),
     ]
 
     if workload == "hot-cold":
@@ -48,11 +56,9 @@ def run_benchmark(
             str(HOT_FRACTION),
             "--hot-probability",
             str(HOT_PROBABILITY),
-            "--seed",
-            str(SEED),
         ])
 
-    subprocess.run(command, check=True,)
+    subprocess.run(command, check=True)
 
 
 def main() -> None:
@@ -77,11 +83,15 @@ def main() -> None:
             for run in range(REPETITIONS):
                 current_run += 1
 
+                seed = BASE_SEED + run if VARY_SEED else BASE_SEED
+
                 print(
                     f"[{current_run}/{total_runs}] "
+                    f"workload={WORKLOAD}, "
                     f"pages={num_pages}, "
                     f"buffer={buffer_size}, "
-                    f"run={run}"
+                    f"run={run}, "
+                    f"seed={seed}"
                 )
 
                 run_benchmark(
@@ -90,12 +100,11 @@ def main() -> None:
                     num_accesses=NUM_ACCESSES,
                     workload=WORKLOAD,
                     run=run,
+                    seed=seed,
                 )
 
     print()
-    print(
-        f"Benchmark complete: {RESULTS_FILE}"
-    )
+    print(f"Benchmark complete: {RESULTS_FILE}")
 
 
 if __name__ == "__main__":

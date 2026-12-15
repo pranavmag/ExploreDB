@@ -1,7 +1,9 @@
 #include "buffer/buffer_pool_manager.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -99,6 +101,68 @@ BenchmarkConfig ParseArguments(int argc, char* argv[]) {
     return config;
 }
 
+void ValidateConfig(const BenchmarkConfig& config) {
+    if (config.buffer_size == 0) {
+        throw std::invalid_argument(
+            "Buffer size must be greater than zero"
+        );
+    }
+
+    if (config.num_pages <= 0) {
+        throw std::invalid_argument(
+            "Number of pages must be greater than zero"
+        );
+    }
+
+    if (config.num_accesses <= 0) {
+        throw std::invalid_argument(
+            "Number of accesses must be greater than zero"
+        );
+    }
+
+    if (config.run < 0) {
+        throw std::invalid_argument(
+            "Run number cannot be negative"
+        );
+    }
+
+    if (config.workload != "sequential" &&
+        config.workload != "hot-cold" &&
+        config.workload != "random") {
+        throw std::invalid_argument(
+            "Unsupported workload: " + config.workload
+        );
+    }
+
+    if (config.output.empty()) {
+        throw std::invalid_argument(
+            "Output path cannot be empty"
+        );
+    }
+
+    if (config.workload == "hot-cold") {
+        if (config.num_pages < 2) {
+            throw std::invalid_argument(
+                "Hot/cold workload requires at least two pages"
+            );
+        }
+
+        if (!(config.hot_fraction > 0.0 &&
+              config.hot_fraction < 1.0)) {
+            throw std::invalid_argument(
+                "Hot fraction must be between 0 and 1 (exclusive)"
+            );
+        }
+
+        if (!(config.hot_probability >= 0.0 &&
+              config.hot_probability <= 1.0)) {
+            throw std::invalid_argument(
+                "Hot probability must be between 0 and 1 (inclusive)"
+            );
+        }
+    }
+}
+
 std::vector<int> SetupPages(std::size_t buffer_size, int num_pages, const std::filesystem::path& db_path) {
     std::vector<int> page_ids;
     page_ids.reserve(num_pages);
@@ -178,7 +242,7 @@ BufferPoolStats RunHotColdWorkload(
     const std::size_t hot_count = 
         std::max<std::size_t>(1, static_cast<std::size_t>(page_ids.size() * hot_fraction));
 
-    if (hot_count >- page_ids.size()) {
+    if (hot_count >= page_ids.size()) {
         throw std::runtime_error("Hot set must be smaller than total working set");
     }
     
@@ -223,24 +287,79 @@ BufferPoolStats RunHotColdWorkload(
     return bpm.GetStats();
 }
 
-void PrintResults(
-    const BufferPoolStats& stats,
-    std::size_t buffer_size,
-    int num_pages,
+BufferPoolStats RunRandomWorkload(
+    BufferPoolManager& bpm,
+    const std::vector<int>& page_ids,
     int num_accesses,
+    std::uint32_t seed,
+    long long& elapsed_us
+) {
+    if (page_ids.empty()) {
+        throw std::runtime_error("Random workload requires at least one page");
+    }
+
+    std::mt19937 rng(seed);
+    std::uniform_int_distribution<std::size_t> dist(0, page_ids.size() - 1);
+
+    bpm.ResetStats();
+
+    const auto start = std::chrono::steady_clock::now();
+
+    for (int i{}; i < num_accesses; ++i) {
+        const std::size_t index = dist(rng);  // uniform pick from [0, N)
+
+        const int page_id = page_ids[index];
+
+        Page* page = bpm.FetchPage(page_id);
+
+        if (page == nullptr) {
+            throw std::runtime_error("Failed to fetch page during random workload");
+        }
+
+        bpm.UnpinPage(page_id, false);
+    }
+
+    const auto end = std::chrono::steady_clock::now();
+
+    elapsed_us = std::chrono::duration_cast<std::chrono::microseconds
+        >(end - start).count();
+    
+    return bpm.GetStats();
+
+}
+
+void PrintResults(
+    const BenchmarkConfig& config,
+    const BufferPoolStats& stats,
+    std::string_view policy,
     long long elapsed_us
 ) {
     const double hit_rate =
         stats.fetch_requests == 0
             ? 0.0
-            : static_cast<double>(stats.hits) / stats.fetch_requests;
+            : static_cast<double>(stats.hits)
+                / stats.fetch_requests;
 
     std::cout
-        << "policy: clock\n"
-        << "workload: sequential\n"
-        << "buffer_size: " << buffer_size << '\n'
-        << "num_pages: " << num_pages << '\n'
-        << "num_accesses: " << num_accesses << '\n'
+        << "policy: " << policy << '\n'
+        << "workload: " << config.workload << '\n'
+        << "buffer_size: " << config.buffer_size << '\n'
+        << "num_pages: " << config.num_pages << '\n'
+        << "num_accesses: " << config.num_accesses << '\n'
+        << "run: " << config.run << '\n';
+
+    if (config.workload != "sequential") {
+        std::cout
+            << "seed: " << config.seed << '\n';
+    }
+
+    if (config.workload == "hot-cold") {
+        std::cout
+            << "hot_fraction: " << config.hot_fraction << '\n'
+            << "hot_probability: " << config.hot_probability << '\n';
+    }
+
+    std::cout
         << "hits: " << stats.hits << '\n'
         << "misses: " << stats.misses << '\n'
         << "evictions: " << stats.evictions << '\n'
@@ -252,31 +371,30 @@ void PrintResults(
 }
 
 void WriteResultCSV(
-    const std::filesystem::path& csv_path,
+    const BenchmarkConfig& config,
     const BufferPoolStats& stats,
     std::string_view policy,
-    std::string_view workload,
-    std::size_t buffer_size,
-    int num_pages,
-    int num_accesses,
-    int run,
     long long elapsed_us
 ) {
-    const bool file_exists = std::filesystem::exists(csv_path);
+    const bool file_exists =
+        std::filesystem::exists(config.output);
 
     std::ofstream out(
-        csv_path,
+        config.output,
         std::ios::app
     );
 
     if (!out) {
-        throw std::runtime_error("Failed to open benchmark CSV");
+        throw std::runtime_error(
+            "Failed to open benchmark CSV"
+        );
     }
 
     if (!file_exists) {
         out
             << "policy,workload,buffer_size,num_pages,"
-               "num_accesses,run,hits,misses,evictions,"
+               "num_accesses,run,seed,hot_fraction,"
+               "hot_probability,hits,misses,evictions,"
                "disk_reads,disk_writes,dirty_evictions,"
                "hit_rate,elapsed_us\n";
     }
@@ -289,11 +407,14 @@ void WriteResultCSV(
 
     out
         << policy << ','
-        << workload << ','
-        << buffer_size << ','
-        << num_pages << ','
-        << num_accesses << ','
-        << run << ','
+        << config.workload << ','
+        << config.buffer_size << ','
+        << config.num_pages << ','
+        << config.num_accesses << ','
+        << config.run << ','
+        << config.seed << ','
+        << config.hot_fraction << ','
+        << config.hot_probability << ','
         << stats.hits << ','
         << stats.misses << ','
         << stats.evictions << ','
@@ -302,11 +423,19 @@ void WriteResultCSV(
         << stats.dirty_evictions << ','
         << hit_rate << ','
         << elapsed_us << '\n';
+
+    if (!out) {
+        throw std::runtime_error(
+            "Failed to write benchmark CSV"
+        );
+    }
 }
 
 int main(int argc, char* argv[]) {    
     try {
         const BenchmarkConfig config = ParseArguments(argc, argv);
+
+        ValidateConfig(config);
 
         const std::filesystem::path db_path = "buffer_pool_benchmark.db";
 
@@ -347,21 +476,20 @@ int main(int argc, char* argv[]) {
                     elapsed_us
             );
         }
+        else if (config.workload == "random") {
+            stats = RunRandomWorkload(
+                    bpm,
+                    page_ids,
+                    config.num_accesses,
+                    config.seed,
+                    elapsed_us
+            );
+        }
         else {
             throw std::runtime_error("Unsupported workload: " + config.workload);
         }
 
-        WriteResultCSV(
-            config.output,
-            stats,
-            "clock",
-            config.workload,
-            config.buffer_size,
-            config.num_pages,
-            config.num_accesses,
-            config.run,
-            elapsed_us
-        );
+        WriteResultCSV(config, stats, "clock", elapsed_us);
 
         std::filesystem::remove(db_path);
     }
